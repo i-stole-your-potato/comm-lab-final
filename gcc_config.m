@@ -1,0 +1,6 @@
+function c = gcc_config()
+% Power is normalized to 1. Each complex noise dimension has E|n|^2=1/SNR.
+c = struct('seed',20261201,'blocks',10000,'symbols',64,'antennas',2, ...
+    'snr',5:5:25,'nmse',-Inf,'rho',0,'pcImbalance',0.3, ...
+    'pcFilter',"first",'fixedGeometry',false);
+end

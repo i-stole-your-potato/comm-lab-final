@@ -1,0 +1,5 @@
+MATLAB 26.2.0.3433840 (R2026b) Update 1
+Seed 20261201
+Core blocks 10000
+25 dB precision check 50000 blocks
+Symbols/block 64

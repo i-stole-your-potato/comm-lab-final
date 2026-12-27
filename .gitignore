@@ -1,0 +1,11 @@
+*.pdf
+*.html
+*.pptx
+*.zip
+*.mp4
+*Presentation*
+*Report*
+*Speaker*
+*Script*
+figures/marp/
+__pycache__/
