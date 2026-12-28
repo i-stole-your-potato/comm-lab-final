@@ -88,3 +88,13 @@ disp(T(:,["Method","Available","CarolBER","DeliveryFail","BobCorrectBits"]))
 ## 研究依據
 
 Z. Li et al., “Generative Covert Communication: Leveraging Signal Coupling for Secret Data Transmission,” IEEE INFOCOM 2026。對照第 III、IV 節的控制方法及圖 7、8 的主要趨勢。[論文 DOI](https://doi.org/10.1109/INFOCOM59046.2026.11571212)
+
+## CSIR only 雙路傳輸基準
+
+發射端不使用 CSI，兩條路徑各傳送 I 或 Q 位元。單天線接收端使用含高斯估計誤差的 CSI，在同一批樣本上比較象限判決和聯合判決。模擬假設兩路已同步，沒有額外的 GCC 訊息。NMSE 只影響接收端。
+
+~~~matlab
+app = gcc_demo;
+app.setCase('CSIR only',15,-10,0,2,500,20261201);
+check_csir
+~~~

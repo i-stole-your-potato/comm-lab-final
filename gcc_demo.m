@@ -10,7 +10,7 @@ controls=uigridlayout(layout,[2 8],'RowHeight',{20,29}, ...
 for name=["Method","SNR (dB)","CSI NMSE (dB)","Correlation","Antennas","Blocks","Seed",""]
     uilabel(controls,'Text',name);
 end
-method=uidropdown(controls,'Items',{'No-GCC','PC-GCC','FC-GCC'},'Value','FC-GCC');
+method=uidropdown(controls,'Items',{'No-GCC','PC-GCC','FC-GCC','CSIR only'},'Value','FC-GCC');
 snr=uidropdown(controls,'Items',{'5','10','15','20','25'},'Value','15');
 nmse=uidropdown(controls,'Items',{'Ideal','-40','-30','-20','-10','0'});
 rho=uidropdown(controls,'Items',{'0','0.5','0.9'});
@@ -23,6 +23,8 @@ plots=uigridlayout(layout,[1 3],'Padding',0,'ColumnWidth',{'1x','1x','1x'});
 axB=uiaxes(plots); axC=uiaxes(plots); axP=uiaxes(plots);
 metrics=uilabel(layout,'FontSize',17,'WordWrap','on');
 progress=uilabel(layout,'FontSize',13);
+savedAnt=ant.Value;
+method.ValueChangedFcn=@(~,~) updateAntennas();
 app=struct('figure',fig,'setCase',@setCase,'run',@refresh);
 refresh();
     function setCase(m,s,e,r,n,b,sd)
@@ -31,12 +33,48 @@ refresh();
         rho.Value=num2str(r); ant.Value=num2str(n); blocks.Value=b; seed.Value=sd;
         refresh();
     end
+    function updateAntennas()
+        if strcmp(method.Value,'CSIR only')
+            if ~strcmp(ant.Value,'2 TX / 1 RX')
+                savedAnt=ant.Value;
+                ant.Items={'2','4','2 TX / 1 RX'};
+                ant.Value='2 TX / 1 RX';
+            end
+            ant.Enable='off';
+        else
+            if strcmp(ant.Value,'2 TX / 1 RX'),ant.Value=savedAnt;end
+            ant.Items={'2','4'};
+            ant.Enable='on';
+        end
+    end
     function refresh()
+        updateAntennas();
         run.Enable='off'; cleanup=onCleanup(@() set(run,'Enable','on'));
         progress.Text='Generating independent channel blocks ...';drawnow;
         c=gcc_config(); c.snr=str2double(snr.Value); c.rho=str2double(rho.Value);
-        c.antennas=str2double(ant.Value); c.blocks=blocks.Value; c.seed=seed.Value;
+        if ~strcmp(method.Value,'CSIR only'),c.antennas=str2double(ant.Value);end
+        c.blocks=blocks.Value; c.seed=seed.Value;
         if strcmp(nmse.Value,'Ideal'),c.nmse=-Inf;else,c.nmse=str2double(nmse.Value);end
+        if strcmp(method.Value,'CSIR only')
+            timer=tic; [t,s]=csir_only(c);
+            lim=max(1.2,1.15*max(abs([s.rx,s.centers.'])));
+            clouds(axB,s.target,[],'TX: intended I/Q pairs',1.3);
+            clouds(axC,s.rx,s.target,'RX1: estimated centers (+)',lim);
+            hold(axC,'on');
+            plot(axC,real(s.centers),imag(s.centers),'+','Color',[.95 .49 .06],'LineWidth',2,'MarkerSize',12);
+            hold(axC,'off');
+            cla(axP,'reset');
+            bar(axP,100*[t.QuadrantBER t.QuadrantSER;t.JointBER t.JointSER]);
+            xticks(axP,[1 2]);xticklabels(axP,{'Quadrant','Joint'});
+            ylabel(axP,'Errors (%)');title(axP,'All blocks');grid(axP,'on');
+            legend(axP,{'BER','SER'},'Location','best');
+            metrics.Text=sprintf(['2 TX / 1 RX    |    Quadrant BER %.4f%%    |    Joint BER %.4f%%    |    Joint SER %.4f%%\n' ...
+                'Direct I/Q payload, no Bob stream or GCC feasibility test. NMSE applies to RX only.'], ...
+                100*t.QuadrantBER,100*t.JointBER,100*t.JointSER);
+            progress.Text=sprintf('First block shown. All %d symbols scored. Same samples for both detectors. %.2f s',t.Symbols,toc(timer));
+            drawnow; return
+        end
+        legend(axP,'off');cla(axP,'reset');
         timer=tic; [T,R,S]=gcc_sim(c); elapsed=toc(timer);
         m=find(R.methods==string(method.Value)); use=S.method==m; row=T(m,:);
         clouds(axB,S.bob(use),[],'Bob: strongest stream',2.4);
