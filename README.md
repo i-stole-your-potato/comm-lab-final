@@ -2,6 +2,27 @@
 
 這個專案用 MATLAB 基頻模擬比較 No-GCC、功率控制（PC-GCC）與相位控制（FC-GCC）。在 2×2、15 dB 的實驗中，FC 的設計可行率在六個 CSI 條件下皆為 100%。隨著 NMSE 從理想升到 0 dB，Carol 實際收到錯誤符號或收不到符號的比例從 3.66% 增到 39.82%。
 
+## 重現圖表與現場展示
+
+在專案根目錄執行下列指令，即可使用隨附的模擬與量測摘要重畫 20 張圖。公開版不含原始 IQ，離線重播需自備擷取資料。
+
+~~~powershell
+python -m pip install numpy scipy pandas matplotlib pillow
+python reproduce_all.py --mode plots
+~~~
+
+[重現指南](Reproduce_ZH.md) · [USRP 圖集](usrp/measured_figures/README.md) · [本次導頻混合模擬範例](figures/02_hybrid_live.png)
+
+實機展示請依 [USRP 說明](usrp/README.md) 編譯 UHD 程式，確認天線與 915 MHz 發射設定符合實驗室核准條件。在 MATLAB 設定 tx、ip、rx 為發射端序號、接收端 IP、接收端序號後執行下列指令。輸入 TX 才會發射。
+
+~~~matlab
+addpath('usrp')
+[T,work] = usrp_demo("live",tx,ip,rx);
+disp(T)
+~~~
+
+第一個視窗比較實測 BER。第二個視窗使用本次定時導頻的相對振幅與相位模擬 Carol 第一個接收通道。Bob 和 Carol 的第二個通道由 MATLAB 模擬。執行 gcc_usrp_plot(work) 可重畫本次四格圖。
+
 ## 執行
 
 

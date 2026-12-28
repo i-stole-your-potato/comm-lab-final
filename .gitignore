@@ -9,3 +9,6 @@
 *Script*
 figures/marp/
 __pycache__/
+
+GCC_replay_*/
+figures/02_hybrid_live.mat

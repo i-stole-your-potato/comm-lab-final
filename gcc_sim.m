@@ -44,6 +44,11 @@ for b=1:c.blocks
     else
         hb=root*cn(stream,n,n)*root; hc=root*cn(stream,n,n)*root; hw=cn(stream,1,n);
     end
+    if isfield(c,'carolReferenceRows')
+        assert(nargout<4 && ~c.fixedGeometry && c.rho==0 && n==2 && ...
+            isequal(size(c.carolReferenceRows),[c.blocks,2]),'Invalid hybrid setup');
+        hc(1,:)=c.carolReferenceRows(b,:);
+    end
     err=10^(c.nmse/20)*cn(stream,n,n);
     [~,S,V]=svd(hb); V=V(:,1:2); sigma=diag(S); sigma=sigma(1:2);
     G=hc*V; est=(hc+err)*V; condition(b)=cond(hc);

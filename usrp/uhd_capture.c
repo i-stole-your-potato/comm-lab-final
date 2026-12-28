@@ -39,7 +39,63 @@ static DWORD WINAPI send_frames(void *unused) {
     return 0;
 }
 
+#define RX_ADDR "type=usrp2,addr=%s,recv_buff_size=4194304"
+static float *allocate_rx(void) {
+    float *p=malloc(reads*block*2*sizeof(float));
+    if (!p) exit(2);
+    memset(p,0,reads*block*2*sizeof(float));
+    return p;
+}
+
+/* Never concatenate across a gap. Defer disk I/O until the radios stop. */
+static size_t receive_block(uhd_rx_streamer_handle rx,uhd_rx_metadata_handle md,float *samples) {
+    size_t total=0, target=reads*block;
+    uhd_stream_cmd_t cmd={UHD_STREAM_MODE_NUM_SAMPS_AND_DONE,target,true,0,0};
+    TRY(uhd_rx_streamer_issue_stream_cmd(rx,&cmd));
+    while (total<target) {
+        size_t n=0, want=target-total<block ? target-total : block;
+        void *buf[1]={samples+2*total};
+        TRY(uhd_rx_streamer_recv(rx,buf,want,&md,2,false,&n));
+        uhd_rx_metadata_error_code_t err;
+        TRY(uhd_rx_metadata_error_code(md,&err));
+        if (err || !n) {
+            bool gap=false;
+            TRY(uhd_rx_metadata_out_of_sequence(md,&gap));
+            fprintf(stderr,"RX aborted at %zu/%zu: UHD=%d out_of_sequence=%d (%s)\n",
+                    total,target,(int)err,(int)gap,gap?"packet sequence gap":
+                    err==UHD_RX_METADATA_ERROR_CODE_OVERFLOW?"overflow":"empty read or transport error");
+            break;
+        }
+        total+=n;
+    }
+    return total;
+}
+
+/* A diagnostic path that never creates a transmitter or stores radio data. */
+static int rx_test(const char *ip) {
+    char addr[160]; snprintf(addr,sizeof addr,RX_ADDR,ip);
+    uhd_usrp_handle dev; uhd_rx_streamer_handle rx; uhd_rx_metadata_handle md;
+    size_t ch=0;
+    uhd_stream_args_t args={"fc32","sc16","",&ch,1};
+    TRY(uhd_usrp_make(&dev,addr));
+    TRY(uhd_usrp_set_rx_antenna(dev,"RX2",0));
+    TRY(uhd_usrp_set_rx_rate(dev,400000,0));
+    TRY(uhd_rx_metadata_make(&md));
+    TRY(uhd_rx_streamer_make(&rx));
+    TRY(uhd_usrp_get_rx_stream(dev,&args,rx));
+    float *p=allocate_rx();
+    int ok=1;
+    for (int k=1;k<=3;k++) {
+        size_t n=receive_block(rx,md,p);
+        printf("RX only %d: %zu/%d\n",k,n,block*reads);
+        if (n!=block*reads) { ok=0;break; }
+    }
+    free(p); TRY(uhd_rx_metadata_free(&md)); TRY(uhd_rx_streamer_free(&rx));
+    TRY(uhd_usrp_free(&dev));
+    return ok?0:1;
+}
 int main(int argc, char **argv) {
+    if (argc==3 && !strcmp(argv[1],"--rx-test")) return rx_test(argv[2]);
     if (argc != 5 && !(argc==6 && strcmp(argv[5],"--untimed-control")==0)) {
         fprintf(stderr,"Usage: uhd_capture TX_serial RX_IP gain_dB carrier_Hz [--untimed-control]\n");
         return 2;
@@ -48,7 +104,7 @@ int main(int argc, char **argv) {
     if (!isfinite(gain) || gain < 0 || gain > 54 || freq != 915e6) return 2;
     char txaddr[160], rxaddr[160];
     snprintf(txaddr,sizeof(txaddr),"type=b200,serial=%s,master_clock_rate=20000000",argv[1]);
-    snprintf(rxaddr,sizeof(rxaddr),"type=usrp2,addr=%s",argv[2]);
+    snprintf(rxaddr,sizeof(rxaddr),RX_ADDR,argv[2]);
     FILE *input=fopen("tx.f32","rb");
     if (!input || fseek(input,0,SEEK_END)) return 2;
     long bytes=ftell(input);
@@ -93,9 +149,7 @@ int main(int argc, char **argv) {
     TRY(uhd_usrp_get_tx_stream(txdev,&txargs,tx));
     TRY(uhd_tx_metadata_make(&middle,false,0,0,false,false));
     TRY(uhd_tx_metadata_make(&end,false,0,0,false,true));
-    FILE *output=fopen("rx.f32","wb");
-    float *samples=malloc(block*2*sizeof(float));
-    if (!output || !samples) return 2;
+    float *samples=allocate_rx();
     Sleep(350);
     /* Give both TX DSPs the same device-time start, regardless of when
      * their first USB packets arrive. RX acquisition uses its own preamble. */
@@ -114,21 +168,8 @@ int main(int argc, char **argv) {
     HANDLE worker=CreateThread(NULL,0,send_frames,NULL,0,NULL);
     if (!worker) return 2;
     Sleep(180);
-    uhd_stream_cmd_t cmd={UHD_STREAM_MODE_NUM_SAMPS_AND_DONE,block*reads,true,0,0};
-    TRY(uhd_rx_streamer_issue_stream_cmd(rx,&cmd));
-    size_t total=0, target=block*reads;
-    while (total<target) {
-        size_t n=0, want=target-total<block ? target-total : block;
-        void *buf[1]={samples};
-        TRY(uhd_rx_streamer_recv(rx,buf,want,&md,2,false,&n));
-        uhd_rx_metadata_error_code_t err;
-        TRY(uhd_rx_metadata_error_code(md,&err));
-        if (err || !n || fwrite(samples,2*sizeof(float),n,output)!=n) {
-            fprintf(stderr,"RX discontinuity or write failure: %d\n",(int)err); break;
-        }
-        total+=n;
-    }
-    fclose(output);
+    size_t target=block*reads;
+    size_t total=receive_block(rx,md,samples);
     InterlockedExchange(&done,1);
     WaitForSingleObject(worker,INFINITE);
     DWORD txstatus;
@@ -151,5 +192,11 @@ int main(int argc, char **argv) {
     printf("RX received=%zu TX sent_per_channel=%zu TX async_faults=%u\n",total,sent_total,faults);
     TRY(uhd_tx_streamer_free(&tx)); TRY(uhd_rx_streamer_free(&rx));
     TRY(uhd_usrp_free(&txdev)); TRY(uhd_usrp_free(&rxdev));
-    return total==target && !txstatus && !faults ? 0 : 1;
+    if (total!=target || txstatus || faults) return 1;
+    FILE *output=fopen("rx.f32","wb");
+    if (!output) { perror("rx.f32"); return 2; }
+    size_t written=fwrite(samples,2*sizeof(float),total,output);
+    free(samples);
+    if (fclose(output) || written!=total) { perror("RX file write"); return 2; }
+    return 0;
 }
